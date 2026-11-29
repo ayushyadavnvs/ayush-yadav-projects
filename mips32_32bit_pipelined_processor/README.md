@@ -3,10 +3,10 @@
 
 ## Overview
 
-This project is a custom-designed 32-bit **5-stage pipelined MIPS32 processor**, developed as part of the NPTEL course *Hardware Modeling using Verilog* by **Prof. Indranil Sengupta**. It supports MIPS-style instructions and handles various pipeline hazards using efficient architectural techniques.
+This project is a custom-designed 32-bit **5-stage pipelined MIPS32 processor**, developed as part of the NPTEL course *Hardware Modeling using Verilog* by **Prof. Indranil Sengupta**. It supports a 14-instruction MIPS-style subset and resolves branches in hardware with wrong-path squashing.
 
 The processor simulates instruction execution through five stages:  
-**IF → ID → EX → MEM → WB**, with custom hazard resolution mechanisms for **data**, **control**, and **structural hazards**.
+**IF → ID → EX → MEM → WB**, driven by a two-phase non-overlapping clock (`clk1`: IF, EX, WB; `clk2`: ID, MEM).
 
 ---
 
@@ -26,10 +26,10 @@ The MIPS32 instruction set architecture supports three types of instructions:
 
 - Fully functional **32-bit pipelined CPU** in Verilog
 - Supports 14 custom MIPS-style instructions (R-type, I-type, load/store, branch, halt)
-- Efficient handling of **data**, **control**, and **structural hazards**
-- Branch resolution using **early condition check** and **pipeline flushing**
-- Memory and instruction storage using **separate modules**
+- Branches resolved in the **EX stage**; the wrong-path instruction is **squashed** by gating its memory and register writes
+- Single unified memory (1K x 32-bit words, 4 KB) shared by instructions and data
 - Two-phase clocking system to separate pipeline stages
+- Self-checking testbenches for straight-line code and a branch loop (factorial)
 
 ---
 
@@ -91,21 +91,22 @@ Each instruction progresses one stage per clock cycle, and the pipeline is kept 
 
 ## Hazard Handling
 
-- **Data Hazards**  
-  Managed using **two-phase clocking** and controlled **stalling**. This ensures that operands are ready before being used in the ALU or memory stages.
+- **Data Hazards (software)**  
+  There is no forwarding or stall logic. Dependent instructions must be separated by independent or dummy instructions (e.g. `OR R7, R7, R7`), as done in the testbenches.
 
-- **Control Hazards**  
-  Handled by evaluating branch conditions in the **EX stage**. If a branch is taken, the IF and ID stages are **flushed**, resulting in minimal penalty.
+- **Control Hazards (hardware)**  
+  Branch conditions are evaluated in the **EX stage**. On a taken branch, IF fetches the target and sets `BRANCH_TAKEN`; the one instruction already fetched after the branch is **squashed** by blocking its memory write (MEM) and register write (WB). The flag clears on the next normal fetch. A branch on the wrong path is ignored.
 
 - **Structural Hazards**  
-  Eliminated by using **separate instruction and data memories**, and a **two-read, one-write register file**.
+  Instructions and data share one memory. IF reads it on `clk1` and MEM accesses it on `clk2`, so the two-phase clock keeps the accesses apart. The register file is read in ID (`clk2`) and written in WB (`clk1`).
 
 ---
 
 ## Design Decisions
 
 - Inter-stage pipeline registers (e.g., `IF_ID_IR`, `ID_EX_A`) store intermediate values and control signals.
-- Memory is modeled as a 1KB array (`Mem[1023:0]`).
+- Memory is modeled as a 1K-word array of 32-bit words (`Mem[1023:0]`, 4 KB), word-addressed.
+- `R0` reads as zero.
 - Register file consists of 32 general-purpose registers (`Reg[31:0]`).
 - Custom `TYPE` control values distinguish instruction categories in pipeline stages.
 
@@ -124,17 +125,23 @@ Each instruction progresses one stage per clock cycle, and the pipeline is kept 
 
 - Built a functional pipelined processor with support for branching, arithmetic, and memory operations
 - Gained practical exposure to instruction-level parallelism and pipeline design
-- Implemented clean hazard handling and flushing mechanisms
+- Implemented branch resolution with wrong-path squashing
 - Reinforced key concepts of datapath design and control signal management
 
 ---
 
 ## How to Run
 
-1. Load the Verilog source code into a simulator (e.g., Vivado, ModelSim).
-2. Initialize `Mem` with encoded instruction binaries.
-3. Use alternating clock signals (`clk1` and `clk2`) to simulate pipelined flow.
-4. Observe pipeline register contents (`IF_ID_IR`, `ID_EX_A`, etc.) and register values.
-5. Validate memory outputs and register file for correctness.
+Two self-checking testbenches are included. With Icarus Verilog:
+
+```bash
+iverilog -o mips_tb MIPS.v mips_tb.v && vvp mips_tb                 # R4 = 30, R5 = 55 -> PASS
+iverilog -o mips_branch_tb MIPS.v mips_branch_tb.v && vvp mips_branch_tb   # 5! = 120 -> PASS
+```
+
+- `mips_tb.v`: straight-line ADDI/ADD program, checks R1-R5 and HALT.
+- `mips_branch_tb.v`: factorial of `Mem[200]` with a `BNEQZ` loop; checks the result stored to `Mem[198]` and that the CPU halts.
+
+Both also write a VCD file for viewing pipeline registers (`IF_ID_IR`, `ID_EX_A`, ...) in a waveform viewer.
 
 

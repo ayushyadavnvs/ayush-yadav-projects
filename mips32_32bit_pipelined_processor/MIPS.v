@@ -42,17 +42,24 @@ module MIPS(input clk1 , input clk2
     
         always@(posedge clk1)begin  //if stage (instruction stage )
         if (HALTED == 0)begin 
-        if (((EX_MEM_IR[31:26] == BEQZ) && (EX_MEM_COND==1) )|| ((EX_MEM_IR[31:26] == BNEQZ)&& (EX_MEM_COND ==0)))
-        begin 
+        // Taken branch: redirect fetch and flag the one wrong-path instruction
+        // (already in EX) so its MEM/WB writes are squashed. A branch that is
+        // itself on the wrong path (BRANCH_TAKEN still set) is ignored.
+        if (!BRANCH_TAKEN &&
+            (((EX_MEM_IR[31:26] == BEQZ) && (EX_MEM_COND==1) )|| ((EX_MEM_IR[31:26] == BNEQZ)&& (EX_MEM_COND ==0))))
+        begin
         IF_ID_IR <= Mem[EX_MEM_ALUOUT];
         BRANCH_TAKEN <= 1'b1;
         IF_ID_NPC <= EX_MEM_ALUOUT +1;
         PC <= EX_MEM_ALUOUT +1;
         end
-        else begin 
+        else begin
         IF_ID_IR <= Mem[PC];
         PC <= PC+1;
         IF_ID_NPC <= PC+1;
+        // Clear the squash flag one cycle later, after the wrong-path
+        // instruction has passed MEM and WB (WB samples the old value here).
+        BRANCH_TAKEN <= 1'b0;
         end
         end 
         end 
